@@ -101,7 +101,7 @@ PAGE = """<!DOCTYPE html>
 <input type="hidden" name="delete_i" value="">
 <div class="bar">
   <button type="submit" name="action" value="save" class="primary">Save config</button>
-  <button type="submit" name="action" value="add">Add feed</button>
+  <button type="submit" name="action" value="add" formnovalidate>Add feed</button>
   <span class="hint">Restart the service after saving for changes to apply.</span>
 </div>
 <div class="card"><h2>Global settings</h2>
@@ -139,7 +139,7 @@ FEED_CARD = """<div class="card">
   <label class="check"><input type="checkbox" name="f_preview_{i}" {preview_checked}>disable_preview</label>
 </div>
 <div class="bar"><button type="submit" name="action" value="delete" class="danger"
-  onclick="this.form.delete_i.value='{i}'">Delete this feed</button></div>
+  formnovalidate onclick="this.form.delete_i.value='{i}'">Delete this feed</button></div>
 </div>"""
 
 

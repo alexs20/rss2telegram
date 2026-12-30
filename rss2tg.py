@@ -14,6 +14,7 @@ Usage:
     python rss2tg.py /app/config.yml       # run forever on an explicit config
     python rss2tg.py --once                # single polling round, then exit
     python rss2tg.py --check               # validate config + open the database
+    python rss2tg.py --ui                  # web UI to edit the config, then exit on Ctrl-C
 """
 
 from __future__ import annotations
@@ -475,6 +476,12 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--once", action="store_true", help="run one round and exit")
     parser.add_argument("--check", action="store_true", help="validate config and database, then exit")
+    parser.add_argument("--ui", action="store_true",
+                        help="serve the web config editor instead of polling (no auth - LAN only)")
+    parser.add_argument("--ui-host", default=os.environ.get("UI_HOST", "0.0.0.0"),
+                        help="UI bind address (default: 0.0.0.0; $UI_HOST overrides)")
+    parser.add_argument("--ui-port", type=int, default=int(os.environ.get("UI_PORT", "8080")),
+                        help="UI port (default: 8080; $UI_PORT overrides)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -485,6 +492,19 @@ def main(argv=None) -> int:
 
     try:
         config_path = resolve_config_path(args.config)
+    except ConfigError as exc:
+        log.critical("config error: %s", exc)
+        return 2
+
+    if args.ui:
+        # The editor must start even when the current config is broken - that
+        # is exactly when the user needs it. ui.py is stdlib-only.
+        from ui import serve
+
+        serve(config_path, args.ui_host, args.ui_port)
+        return 0
+
+    try:
         cfg = Config.load(config_path)
     except ConfigError as exc:
         log.critical("config error: %s", exc)

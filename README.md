@@ -32,6 +32,7 @@ Compose v2.35.1 (host `xu20-pdev-vb`).
 | File | Purpose |
 |---|---|
 | `rss2tg.py` | the service |
+| `ui.py` | optional web config editor (`--ui`), stdlib only |
 | `config.yml` | feeds, bot tokens, chat ids, intervals — **edit this** |
 | `Dockerfile` | image definition (Python 3.12-slim, non-root user `app`) |
 | `docker-compose.yml` | volume for `/data`, read-only config mount, log rotation |
@@ -77,6 +78,38 @@ docker compose restart       # picks up config.yml edits
 docker compose down          # keeps the rss2tg-data volume and its history
 docker compose down -v       # also deletes the dedupe history
 ```
+
+## Web UI (config editor)
+
+Instead of hand-editing `config.yml`, run the built-in editor — one page with
+every global setting, every per-feed field (`url`, `name`, `bot_token`,
+`chat_id`, interval override, the three toggles), plus add/delete feed
+buttons. No login.
+
+```bash
+# with compose (separate service, opt-in via profiles):
+docker compose --profile ui up -d rss2tg-ui     # http://host:8080
+
+# or from the same image, one-off:
+docker compose run --rm -p 8080:8080 rss2tg --ui
+
+# or bare python against any config file:
+python rss2tg.py /path/to/config.yml --ui --ui-port 8080
+```
+
+Bind address/port: `--ui-host` / `--ui-port` (or `$UI_HOST` / `$UI_PORT`).
+
+Caveats worth knowing:
+
+- **No authentication.** The page shows bot tokens and accepts changes from
+  anyone who can reach the port — keep it on a LAN, or put auth in front
+  (reverse proxy) before anything else.
+- Saving rewrites `config.yml` via `yaml.safe_dump`; **comments are not
+  preserved**. The previous file is kept as `config.yml.bak` on every save.
+- The poller reads the config once at startup — after editing, restart the
+  service (`docker compose restart rss2tg`) for changes to apply.
+- "Add feed" creates a draft with empty required fields; "Save" validates
+  against the same rules as the poller and refuses to write an invalid config.
 
 ## Config reference
 

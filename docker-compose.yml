@@ -16,3 +16,28 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Config editor. Opt-in via profiles so `docker compose up` alone does not
+  # start it:  docker compose --profile ui up -d rss2tg-ui
+  # No authentication - keep the published port on a trusted network.
+  rss2tg-ui:
+    profiles: ["ui"]
+    build:
+      context: .
+    image: rss2tg:latest
+    container_name: rss2tg-ui
+    restart: unless-stopped
+    user: "1026:100"
+    command: ["--ui", "--ui-port", "8080"]
+    environment:
+      TZ: America/Edmonton
+      LOG_LEVEL: INFO
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

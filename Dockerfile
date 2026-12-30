@@ -11,6 +11,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
 
 COPY rss2tg.py ./
+COPY ui.py ./
 
 # Non-root runtime user, overridable with `user:` in compose. The config file
 # and the SQLite dedupe database both live in /data, so /data is the only path
@@ -20,7 +21,7 @@ RUN useradd --uid 10001 --user-group --no-create-home \
     && mkdir -p /data \
     && chown app:app /data /app \
     && chmod 0755 /app \
-    && chmod 0644 /app/rss2tg.py /app/requirements.txt
+    && chmod 0644 /app/rss2tg.py /app/ui.py /app/requirements.txt
 # The chmod is required, not cosmetic: COPY preserves the source file modes, and
 # a build context on a shared folder (vboxsf, some SMB/NFS mounts) delivers
 # 0770 root:root. Without it, any non-root `user:` in compose fails with

@@ -15,6 +15,13 @@ What it edits (mirrors the YAML config exactly):
             include_description, include_statistics, disable_preview
   feeds can be added (draft) and deleted.
 
+Workflow (deliberately git-like):
+  * Every change - field edits, "Add feed", "Delete this feed" - is kept in
+    a server-side in-memory draft. Nothing touches config.yml until
+    "Save config" (the commit), which validates and writes the file.
+  * "Discard changes" drops the draft and reloads the file. Restarting the
+    UI also drops unsaved drafts.
+
 Notes:
   * Saving rewrites config.yml with yaml.safe_dump - original comments are
     NOT preserved. The previous file is kept as config.yml.bak first.
@@ -24,6 +31,7 @@ Notes:
 
 from __future__ import annotations
 
+import copy
 import html
 import os
 import shutil
@@ -83,6 +91,7 @@ button:hover { filter: brightness(0.95); }
           font-size: 14px; white-space: pre-wrap; }
 .banner.ok { background: #e2f3e5; color: #1e4620; }
 .banner.err { background: #fdecea; color: #7a1c15; }
+.banner.info { background: #e3edfb; color: #1a3d6d; }
 .banner.warn { background: #fff4d9; color: #6b530a; }
 .feedhead { display: flex; justify-content: space-between; align-items: center; }
 .badge { font-size: 12px; color: #888; }
@@ -108,7 +117,8 @@ PAGE = """<!DOCTYPE html>
 <div class="bar">
   <button type="submit" name="action" value="save" class="primary">Save config</button>
   <button type="submit" name="action" value="add" formnovalidate>Add feed</button>
-  <span class="hint">Restart the service after saving for changes to apply.</span>
+  <button type="submit" name="action" value="discard" formnovalidate>Discard changes</button>
+  <span class="hint">Edits stay in memory; Save commits them to config.yml.</span>
 </div>
 <div class="card"><h2>Global settings</h2>
 <div class="grid">
@@ -150,18 +160,55 @@ FEED_CARD = """<div class="card">
 
 
 class Store:
-    """Config file access behind a lock, with validation and .bak backup."""
+    """Config file access with an in-memory draft, validation and .bak backup.
+
+    Git-like: add/delete/field edits accumulate in `draft` (memory only);
+    commit() is the single place that writes the file, and only after
+    validation passes. discard() drops the draft.
+    """
 
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
+        self.draft = None  # in-memory working copy; None = "same as the file"
+
+    @property
+    def has_draft(self):
+        with self.lock:
+            return self.draft is not None
 
     def load_raw(self):
+        """Read the config file from disk."""
         with open(self.path, "r", encoding="utf-8") as handle:
             raw = yaml.safe_load(handle)
         if not isinstance(raw, dict):
             raise ConfigError("config root must be a mapping")
         return raw
+
+    def working_raw(self):
+        """The draft if one exists, else a fresh read of the file."""
+        with self.lock:
+            if self.draft is not None:
+                return copy.deepcopy(self.draft), None
+        try:
+            return self.load_raw(), None
+        except Exception as exc:  # noqa: BLE001 - surface any load problem
+            return None, f"cannot read config: {exc}"
+
+    def set_draft(self, raw):
+        with self.lock:
+            self.draft = raw
+
+    def discard(self):
+        with self.lock:
+            self.draft = None
+
+    def commit(self, raw, validate=True):
+        """Validate and write the file; clears the draft on success."""
+        error = self.write_raw(raw, validate)
+        if error is None:
+            self.discard()
+        return error
 
     def write_raw(self, raw, validate):
         """Write raw back to the config file. Returns None or an error string."""
@@ -197,14 +244,9 @@ def _form_get(form, key, default=""):
     return values[0].strip() if values else default
 
 
-def build_raw(store, form):
-    """Merge form values into the current raw config. Returns (raw, error)."""
-    with store.lock:
-        try:
-            raw = store.load_raw()
-        except Exception as exc:  # noqa: BLE001 - surface any load problem
-            return None, f"cannot read config: {exc}"
-
+def build_raw(base, form):
+    """Merge form values into base (a private copy of the working config)."""
+    raw = copy.deepcopy(base)
     feeds = raw.get("feeds")
     if not isinstance(feeds, list):
         feeds = []
@@ -279,20 +321,27 @@ def build_raw(store, form):
 
 
 def render_page(store):
-    """Render the editor page for the current config file."""
-    banner = ""
-    raw = None
-    try:
-        raw = store.load_raw()
-        Config(raw)  # shows whether the file on disk is valid right now
-    except ConfigError as exc:
-        banner = f'<div class="banner warn">config has problems (saving is blocked until fixed): {html.escape(str(exc))}</div>'
-    except Exception as exc:  # noqa: BLE001 - unreadable/broken YAML
-        banner = (f'<div class="banner err">cannot read config: {html.escape(str(exc))}. '
-                  f'Fix the file or restore {html.escape(store.path + ".bak")} manually.</div>')
-
+    """Render the editor page for the current working config."""
+    raw, load_error = store.working_raw()
     if raw is None:
         raw = {}
+
+    if store.has_draft:
+        banner = ('<div class="banner info">Unsaved changes, kept in memory. '
+                  'Press Save config to commit them to the file, or Discard '
+                  'changes to revert.</div>')
+    elif load_error:
+        banner = (f'<div class="banner err">cannot read config: {html.escape(load_error)}. '
+                  f'Fix the file or restore {html.escape(store.path + ".bak")} manually.</div>')
+    else:
+        try:
+            Config(raw)  # shows whether the file on disk is valid right now
+        except ConfigError as exc:
+            banner = (f'<div class="banner warn">config on disk has problems '
+                      f'(saving is blocked until fixed): {html.escape(str(exc))}</div>')
+        else:
+            banner = ""
+
     globals_ = raw if isinstance(raw, dict) else {}
 
     feeds = globals_.get("feeds")
@@ -387,10 +436,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(length).decode("utf-8"), keep_blank_values=True
             )
             action = _form_get(form, "action")
+            store = self.server.store
+
+            if action == "discard":
+                store.discard()
+                return self._redirect("msg=discarded+-+back+to+the+saved+config")
+
+            # Every other action first merges the pending form values into the
+            # working config, so field edits survive add/delete clicks.
+            base, load_error = store.working_raw()
+            if base is None:
+                return self._redirect(f"err={urllib.parse.quote(load_error)}")
+            raw, error = build_raw(base, form)
+            if error:
+                return self._redirect(f"err={urllib.parse.quote(error)}")
 
             if action == "add":
-                with self.server.store.lock:
-                    raw = self.server.store.load_raw()
+                # Draft feed: memory only, the file is untouched until Save.
                 feeds = raw.get("feeds")
                 if not isinstance(feeds, list):
                     feeds = []
@@ -400,34 +462,27 @@ class Handler(BaseHTTPRequestHandler):
                     "disable_preview": True,
                 })
                 raw["feeds"] = feeds
-                error = self.server.store.write_raw(raw, validate=False)  # draft is allowed
-                if error:
-                    return self._redirect(f"err={urllib.parse.quote(error)}")
-                return self._redirect("msg=feed+added+-+fill+in+its+fields+and+press+Save")
+                store.set_draft(raw)
+                return self._redirect("msg=feed+draft+added+in+memory+-+fill+it+in%2C+then+Save+to+commit")
 
             if action == "delete":
                 index = _form_get(form, "delete_i")
-                with self.server.store.lock:
-                    raw = self.server.store.load_raw()
                 feeds = raw.get("feeds")
                 if not isinstance(feeds, list) or not index.isdigit() or int(index) >= len(feeds):
                     return self._redirect("err=feed+not+found")
                 removed = feeds.pop(int(index))
                 raw["feeds"] = feeds
-                error = self.server.store.write_raw(raw, validate=False)
-                if error:
-                    return self._redirect(f"err={urllib.parse.quote(error)}")
+                store.set_draft(raw)
                 label = (removed or {}).get("name") or (removed or {}).get("url") or f"#{index}"
-                return self._redirect(f"msg=feed+{urllib.parse.quote(str(label))}+deleted")
+                return self._redirect(
+                    f"msg=feed+{urllib.parse.quote(str(label))}+deleted+in+memory+-+Save+to+commit"
+                )
 
-            # action == save
-            raw, error = build_raw(self.server.store, form)
+            # action == save -> the commit: validate, then write the file.
+            error = store.commit(raw, validate=True)
             if error:
-                return self._redirect(f"err={urllib.parse.quote(error)}")
-            error = self.server.store.write_raw(raw, validate=True)
-            if error:
-                return self._redirect(f"err={urllib.parse.quote('config+not+saved:+' + error)}")
-            return self._redirect("msg=config+saved.+Restart+the+service+to+apply.")
+                return self._redirect(f"err={urllib.parse.quote('config not saved: ' + error)}")
+            return self._redirect("msg=config+saved+(committed).+Restart+the+service+to+apply.")
         except Exception as exc:  # noqa: BLE001 - report, never crash the server
             self._redirect(f"err={urllib.parse.quote(f'internal+error:+{exc}')}")
 

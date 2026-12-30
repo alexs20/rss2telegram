@@ -104,12 +104,16 @@ Caveats worth knowing:
 - **No authentication.** The page shows bot tokens and accepts changes from
   anyone who can reach the port — keep it on a LAN, or put auth in front
   (reverse proxy) before anything else.
+- **Nothing is written until you save.** Every edit — field changes,
+  "Add feed" drafts, "Delete this feed" — is kept in a server-side memory
+  draft (git-like). **Save config** is the commit: it validates against the
+  same rules as the poller and refuses to write an invalid config.
+  **Discard changes** reverts to the file; restarting the UI drops unsaved
+  drafts.
 - Saving rewrites `config.yml` via `yaml.safe_dump`; **comments are not
   preserved**. The previous file is kept as `config.yml.bak` on every save.
 - The poller reads the config once at startup — after editing, restart the
   service (`docker compose restart rss2tg`) for changes to apply.
-- "Add feed" creates a draft with empty required fields; "Save" validates
-  against the same rules as the poller and refuses to write an invalid config.
 
 ## Config reference
 

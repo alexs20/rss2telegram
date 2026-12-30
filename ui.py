@@ -86,6 +86,12 @@ button:hover { filter: brightness(0.95); }
 .banner.warn { background: #fff4d9; color: #6b530a; }
 .feedhead { display: flex; justify-content: space-between; align-items: center; }
 .badge { font-size: 12px; color: #888; }
+/* Must come after the base button rules: same specificity, last one wins. */
+@media (prefers-color-scheme: dark) {
+  button { background: #2e2f34; color: #e8e8ea; border-color: #4a4b50; }
+  button.primary { background: #1f6fe0; border-color: #1f6fe0; color: #fff; }
+  button.danger { color: #f28b82; border-color: #f28b82; }
+}
 """
 
 PAGE = """<!DOCTYPE html>

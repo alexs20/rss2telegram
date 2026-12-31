@@ -82,6 +82,21 @@ Sanity check that never sends a message
   exits non-zero if anything is wrong with the config.
 
 
+Editing the config from a browser (optional)
+--------------------------------------------
+  The same image carries a built-in config editor - no login, stdlib only:
+
+      docker compose run --rm -p 8080:8080 rss2tg --ui
+
+  then open http://<host>:8080 - edit global settings and feeds, add/delete
+  feeds, and press "Save config" to write data/config.yml (a config.yml.bak
+  copy is kept; comments in the file are not preserved). Nothing is written
+  until you press Save; "Discard changes" reverts.
+
+  WARNING: no authentication - the page shows bot tokens. LAN use only.
+  After saving, restart the poller:  docker compose restart rss2tg
+
+
 Troubleshooting
 ---------------
   "config file not readable"

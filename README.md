@@ -81,39 +81,80 @@ docker compose down -v       # also deletes the dedupe history
 
 ## Web UI (config editor)
 
-Instead of hand-editing `config.yml`, run the built-in editor — one page with
-every global setting, every per-feed field (`url`, `name`, `bot_token`,
-`chat_id`, interval override, the three toggles), plus add/delete feed
-buttons. No login.
+Instead of hand-editing `config.yml`, run the built-in editor: one page with
+every global setting, one card per feed, and add/delete feed buttons. No
+login, no extra dependencies (stdlib only) — it ships in the same image.
+
+### Starting it
 
 ```bash
-# with compose (separate service, opt-in via profiles):
+# as a separate compose service (opt-in via profiles):
 docker compose --profile ui up -d rss2tg-ui     # http://host:8080
 
-# or from the same image, one-off:
+# or one-off from the same image:
 docker compose run --rm -p 8080:8080 rss2tg --ui
 
 # or bare python against any config file:
 python rss2tg.py /path/to/config.yml --ui --ui-port 8080
 ```
 
-Bind address/port: `--ui-host` / `--ui-port` (or `$UI_HOST` / `$UI_PORT`).
+Bind address/port: `--ui-host` / `--ui-port` (or `$UI_HOST` / `$UI_PORT`),
+default `0.0.0.0:8080`.
 
-Caveats worth knowing:
+### Using the page
+
+**Global settings** card — `interval`, `send_delay`, `http_timeout`,
+`retention_days`, `log_level`, `bootstrap` and `state_db`, each with a hint.
+An empty number field means "fall back to the built-in default": the key is
+dropped from the YAML instead of being written.
+
+**Feed cards** — one per feed, titled with its `name` (or url), showing the
+effective poll interval in the badge. Editable fields: `url`, `name`
+(display only), `bot_token`, `chat_id`, an optional `interval` override
+(empty = use the global one), and three checkboxes: `include_description`,
+`include_statistics`, `disable_preview`.
+
+### Workflow: draft, then save
+
+Everything is git-like — **nothing is written to the file until you press
+Save**:
+
+1. Edit fields, press **Add feed** (an empty draft card appears — fill it
+   in), or **Delete this feed**. All of it stays in a server-side in-memory
+   draft; the banner on top says "Unsaved changes, kept in memory". Field
+   edits survive Add/Delete clicks — the pending form values are merged in
+   first.
+2. **Save config** is the commit: it validates the draft against the same
+   rules as the poller (required `url`/`bot_token`/`chat_id`, interval ≥ 30s,
+   no duplicate `url`+`chat_id` pair, feeds list not empty) and only then
+   writes `config.yml`. If validation fails, the file is untouched and the
+   red banner shows why.
+3. **Discard changes** drops the draft and reloads the file. Restarting the
+   UI also drops unsaved drafts.
+
+If the config *on disk* has problems (hand-edited and invalid), a yellow
+banner says so and saving stays blocked until it is fixed — the `.bak` file
+is the escape hatch.
+
+### What a save does
+
+- Rewrites `config.yml` via `yaml.safe_dump` — **comments are not
+  preserved**.
+- Keeps the previous file as `config.yml.bak`, and only after validation
+  passed.
+- Preserves the file's original permissions, so a poller running under a
+  different uid (typical on NAS setups) can still read it afterwards.
+- Accepts hand-edited YAML values like `1800.0` in integer fields.
+
+After saving, restart the poller (`docker compose restart rss2tg`) — it
+reads the config once at startup.
+
+### Security
 
 - **No authentication.** The page shows bot tokens and accepts changes from
   anyone who can reach the port — keep it on a LAN, or put auth in front
-  (reverse proxy) before anything else.
-- **Nothing is written until you save.** Every edit — field changes,
-  "Add feed" drafts, "Delete this feed" — is kept in a server-side memory
-  draft (git-like). **Save config** is the commit: it validates against the
-  same rules as the poller and refuses to write an invalid config.
-  **Discard changes** reverts to the file; restarting the UI drops unsaved
-  drafts.
-- Saving rewrites `config.yml` via `yaml.safe_dump`; **comments are not
-  preserved**. The previous file is kept as `config.yml.bak` on every save.
-- The poller reads the config once at startup — after editing, restart the
-  service (`docker compose restart rss2tg`) for changes to apply.
+  (reverse proxy) before anything else. Never publish the port to the
+  internet as-is.
 
 ## Config reference
 

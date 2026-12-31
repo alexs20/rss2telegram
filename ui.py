@@ -220,13 +220,18 @@ class Store:
             except (TypeError, ValueError) as exc:
                 return f"invalid value: {exc}"
         text = _HEADER + yaml.safe_dump(raw, allow_unicode=True, sort_keys=False)
+        mode = 0o644
         if os.path.isfile(self.path):
+            mode = os.stat(self.path).st_mode & 0o777
             shutil.copy2(self.path, self.path + ".bak")
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(self.path)) or ".",
                                    prefix=".config-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
+            # mkstemp creates 0600; the poller may run under a different uid
+            # and must still be able to read the file - keep the old mode.
+            os.chmod(tmp, mode)
             os.replace(tmp, self.path)
         except BaseException:
             if os.path.exists(tmp):
@@ -242,6 +247,11 @@ def _bool(form, key):
 def _form_get(form, key, default=""):
     values = form.get(key)
     return values[0].strip() if values else default
+
+
+def _int_flex(value):
+    """int() that also accepts '1800.0' (hand-edited YAML floats)."""
+    return int(float(value))
 
 
 def build_raw(base, form):
@@ -267,10 +277,10 @@ def build_raw(base, form):
         return None
 
     for key, yaml_key, cast, minimum in (
-        ("g_interval", "interval", int, 30),
+        ("g_interval", "interval", _int_flex, 30),
         ("g_send_delay", "send_delay", float, 0.0),
         ("g_http_timeout", "http_timeout", float, 1.0),
-        ("g_retention_days", "retention_days", int, 0),
+        ("g_retention_days", "retention_days", _int_flex, 0),
     ):
         error = put_number(key, yaml_key, cast, minimum)
         if error:
@@ -306,7 +316,7 @@ def build_raw(base, form):
             feed.pop("name", None)
         if interval:
             try:
-                feed["interval"] = max(30, int(interval))
+                feed["interval"] = max(30, _int_flex(interval))
             except ValueError:
                 return None, f"feeds[{i}]: interval must be a number, got {interval!r}"
         else:
